@@ -7,7 +7,10 @@ use config::build_app;
 use domain::memo::validate_memo;
 use crate::ports::{ai_generator::AiGenerator, youtube_port::YoutubePort, memo_writer::MemoWriter, qiita_port::QiitaPort, agent_port::AgentPort};
 
-const MODEL: &str = "gpt-4o-mini";
+// 2026-11-15: OpenAI から Claude に移行（クレジット切れで生成が止まったため）。
+// メモ生成は量が多く単純なので、安価な Haiku を使う
+// モデルの選択は agent-wrapper 側が持つ。記録用の名前だけ渡す
+const MODEL: &str = "agent-wrapper";
 // 1回のバッチでQiitaから投入するメモの上限。一括投入を防ぎつつ、
 // 未処理記事は次回以降のバッチで順次消化される
 const QIITA_MAX_PER_RUN: usize = 3;

@@ -3,9 +3,19 @@ import re
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel
 from claude_agent_sdk import ClaudeAgentOptions, query, AssistantMessage, TextBlock, ResultMessage
 
 APP_DIR = Path(__file__).resolve().parent
+
+# 単発生成に使うモデル。調査（run_investigation）より難しい指示を扱うので上位モデルにする
+GENERATION_MODEL = "claude-opus-5-5"
+
+
+class GenerateRequest(BaseModel):
+    """任意のシステムプロンプトで1回生成するためのリクエスト"""
+    prompt: str
+    system: str
 
 # Agentの最終出力は「メモ2個を改行区切り」とTASK_PROMPTで指示しているが、
 # 実際には前置き・見出し・参考リンクが混ざることがある（実測: 35日中9日）。
@@ -133,3 +143,58 @@ async def investigate(x_api_key: str | None = Header(default=None)):
         raise HTTPException(status_code=502, detail=f"investigation failed: {e}")
 
     return {"memos": memos}
+
+async def run_generation(prompt: str, system: str) -> str:
+    """任意のシステムプロンプトでテキストを1つ生成する（/generate の実体）。
+
+    ツイート本文・タグ生成など、Web検索を伴わない単発の生成に使う。
+    OpenAI から移行した理由: クレジット切れで生成が2度止まったため（2026-10-04 / 11-15）。
+    Claude Code のサブスク認証をそのまま使えるので、API キーの追加発行も課金も要らない。
+
+    run_investigation との違い:
+    - setting_sources を渡さない。agent-wrapper/CLAUDE.md は「さく担当の編集者」という
+      メモ生成専用の設定で、本文生成に混ざると指示が二重になるため
+    - allowed_tools を空にする。検索もファイル操作も不要で、使われると遅くなる
+    - max_turns=1。1往復で答えが出る
+    """
+    options = ClaudeAgentOptions(
+        cwd=str(APP_DIR),
+        allowed_tools=[],
+        max_turns=1,
+        model=GENERATION_MODEL,
+        system_prompt=system,
+    )
+
+    last_text: str | None = None
+    result_message: ResultMessage | None = None
+
+    async for message in query(prompt=prompt, options=options):
+        if isinstance(message, AssistantMessage):
+            text_blocks = [b.text for b in message.content if isinstance(b, TextBlock)]
+            if text_blocks:
+                last_text = text_blocks[-1].strip()
+        elif isinstance(message, ResultMessage):
+            result_message = message
+
+    if result_message is None or result_message.is_error:
+        raise RuntimeError(f"生成がエラー終了しました: {result_message}")
+    if not last_text:
+        raise RuntimeError("生成結果が空でした")
+
+    return last_text
+
+
+@app.post("/generate")
+async def generate(req: GenerateRequest, x_api_key: str | None = Header(default=None)):
+    expected_key = os.environ.get("AGENT_SDK_API_KEY")
+    if not expected_key or x_api_key != expected_key:
+        raise HTTPException(status_code=401, detail="unauthorized")
+
+    try:
+        text = await run_generation(req.prompt, req.system)
+    except Exception as e:
+        # 原因をそのまま返す。旧OpenAI実装は一律「レスポンスが不正です」としており、
+        # クレジット切れの特定に時間がかかった
+        raise HTTPException(status_code=502, detail=f"generation failed: {e}")
+
+    return {"text": text}

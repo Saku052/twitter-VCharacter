@@ -9,9 +9,14 @@ use crate::ports::ai_generator::AiGenerator;
 use crate::ports::memo_queue::MemoQueue;
 use crate::ports::text_publisher::TextPublisher;
 
-// 旧モデル（fine-tuned、技術者ペルソナで学習済み）。切り戻し用に保持: ft:gpt-4.1-2025-04-14:personal:tweetsource1:DfS5fKl8
-// Phase5でfine-tuning運用をやめ、素のgpt-5.5 + プロンプトのみでペルソナを表現する方式に切り替え
-const GPT_MODEL: &str = "gpt-5.5";
+// 2026-11-15: OpenAI から Claude に移行。クレジット切れで投稿が2度止まったため
+// （10-04 / 11-15、合計約1ヶ月）。agent-wrapper が既に Claude を使っており、
+// 生成系を寄せることでクレジット管理を1箇所にまとめる。
+// 反響分析ではこの日を境に期間を分けること（プロンプト v1.1 と同じ扱い）。
+// 旧: gpt-5.5 / さらに旧: ft:gpt-4.1-2025-04-14:personal:tweetsource1:DfS5fKl8
+// モデルの選択は agent-wrapper 側（GENERATION_MODEL）が持つ。
+// AiGenerator のシグネチャ上引数は必要なので、記録用の名前だけ渡す
+const GPT_MODEL: &str = "agent-wrapper";
 const BODY_SYS_PRPT: &str = "<role>個人でゲームを作っているVtuber。普段は社会人1年目のエンジニアとして働いていて、その経験を活かして自分のゲームを作っている</role>
 <task>渡されたメモを元に、本人視点のツイート本文を生成する</task>
 <rules>

@@ -1,23 +1,23 @@
 use anyhow::{Context, Result};
 use crate::adapters::twitter::TwitterClient;
-use crate::adapters::openai::OpenAiClient;
+use crate::adapters::agent_generator::AgentGeneratorClient;
 use crate::adapters::postgres::PostgresClient;
 use crate::ports::ai_generator::AiGenerator;
-use crate::ports::image_generator::ImageGenerator;
 use crate::ports::media_uploader::MediaUploader;
 use crate::ports::memo_queue::MemoQueue;
 use crate::ports::schedule_store::ScheduleStore;
 use crate::ports::text_publisher::TextPublisher;
 
 pub async fn build_app() -> Result<(
-    impl AiGenerator + ImageGenerator,
+    impl AiGenerator,
     impl TextPublisher + MediaUploader,
     impl MemoQueue,
 )> {
     dotenvy::dotenv().ok();
 
-    let generator = OpenAiClient::new(
-        std::env::var("OPENAI_API_KEY").context("OPENAI_API_KEY が設定されていません")?,
+    let generator = AgentGeneratorClient::new(
+        std::env::var("AGENT_SDK_URL").context("AGENT_SDK_URL が設定されていません")?,
+        std::env::var("AGENT_SDK_API_KEY").context("AGENT_SDK_API_KEY が設定されていません")?,
     );
 
     let publisher = TwitterClient::new(

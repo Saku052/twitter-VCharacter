@@ -1,7 +1,7 @@
 use crate::ports::youtube_port::YoutubePort;
 use crate::adapters::youtube::YoutubeClient;
 use crate::ports::ai_generator::AiGenerator;
-use crate::adapters::openai::OpenAiClient;
+use crate::adapters::agent_generator::AgentGeneratorClient;
 use crate::ports::memo_writer::MemoWriter;
 use crate::adapters::postgres::PostgresClient;
 use crate::ports::qiita_port::QiitaPort;
@@ -18,8 +18,9 @@ pub async fn build_app() -> Result<(impl YoutubePort, impl AiGenerator, impl Mem
     let youtube_client = YoutubeClient::new(
         env::var("YOUTUBE_API_KEY").expect("don't know the api key")
     );
-    let openai_client = OpenAiClient::new(
-        env::var("OPENAI_API_KEY").expect("don't know the api key")
+    let openai_client = AgentGeneratorClient::new(
+        env::var("AGENT_SDK_URL").expect("AGENT_SDK_URL が設定されていません"),
+        env::var("AGENT_SDK_API_KEY").expect("AGENT_SDK_API_KEY が設定されていません"),
     );
     let memo_repo = PostgresClient::new(
         &std::env::var("DATABASE_URL").expect("DATABASE_URL が設定されていません")
