@@ -773,3 +773,75 @@ DBの記録と直近のログで代替した。
 棄却3件はすべて同じパターンで、最新は 10-03。`agent-wrapper` が同じゴミを作り続けている。
 1件作られるごとに投稿枠が1つ無駄になるため、在庫が細い状況では地味に効く。
 `TASK_PROMPT` に「ファイル操作は不要」と明示すれば根本から減らせる見込み。
+
+---
+
+## 2026-11 投稿停止（25日間）と Claude への移行
+
+### 何が起きたか
+
+**10-21 12:50 を最後に、25日間投稿が止まっていた。** 原因は2つ重なっていた。
+
+**① post-tick のデプロイが 9-25 の FAILED 版に固定されていた（主因）**
+
+`latestDeployment` が、最初にパスを間違えたときの失敗デプロイを指したままだった
+（`./twitter-VCharacter: No such file or directory`）。その後 `./bin/twitter-VCharacter tick`
+に直して動いていたが、Railway が参照する「最新デプロイ」が古い失敗版に戻っていた。
+
+結果、10-21 22:23 以降の予定がすべて `pending` のまま手つかずになった。
+クレジット切れなら `skipped` に変わるはずで、`pending` のままだったことが
+「tick 自体が動いていない」ことの裏付けになった。
+
+- 対処: `railway up -s post-tick` で再デプロイ。SUCCESS を確認
+- 滞留していた73件は復活しない（`claim_due_slot` は30分以上過ぎた予定を拾わない設計）
+
+**② OpenAI のクレジットが再び尽きていた**
+
+10-04 に補充した分が切れていた。①を直しても、これがないと投稿できない状態だった。
+
+### Claude への移行（根本対処）
+
+OpenAI のクレジット切れで投稿が止まったのは **2度目**（10-04 / 11-15、合計約1ヶ月）。
+都度の補充では同じことが繰り返されるため、生成系を Claude に寄せた。
+
+**agent-wrapper 経由にした理由**: Anthropic の Messages API を直接叩くには
+`ANTHROPIC_API_KEY` の発行と従量課金が必要になる。一方 agent-wrapper は
+`CLAUDE_CODE_OAUTH_TOKEN`（Claude Code のサブスク認証）を既に持っているので、
+そこを経由すれば**キーの追加発行も課金も不要**になる。
+
+```
+twitter-VCharacter ─┐
+                    ├→ agent-wrapper /generate → Claude（サブスク認証）
+data-collector ─────┘
+```
+
+実装:
+
+- **`agent-wrapper/main.py`**: `/generate` を追加（`/investigate` は変更なし）
+  - `setting_sources` を渡さない。`agent-wrapper/CLAUDE.md` は「さく担当の編集者」という
+    メモ生成専用の設定で、本文生成に混ざると指示が二重になるため
+  - `allowed_tools=[]` / `max_turns=1`。本文生成に検索もファイル操作も不要で、あると遅い
+  - モデルは `GENERATION_MODEL` として agent-wrapper 側が持つ
+- **`adapters/agent_generator.rs`**: 両プロジェクトに新規作成。`AiGenerator` ポートの実装なので
+  `main.rs` / `publish.rs` は変更不要（Hexagonal Architecture の効果）
+- **エラー本文をそのまま残すようにした**。旧 OpenAI 実装は何が起きても
+  「OpenAIのレスポンスが不正です」としか言わず、クレジット切れの特定に時間がかかった
+- 環境変数は `AGENT_SDK_URL` / `AGENT_SDK_API_KEY`（data-collector は設定済み、
+  post-tick / schedule-planner に追加）
+- OpenAI のアダプタは削除せず残置（画像生成の実装を含むため）。`OPENAI_API_KEY` はもう使われない
+
+### 動作確認（本番、11-15 実施）
+
+- `cargo test` 両プロジェクトで **54件パス**（新規8件）
+- 期限切れのテスト予定を1件投入し、tick 経由で**実際に生成・投稿されることを確認**
+  （`tweet_id=2121853374249537938`、予定取得 → 生成 → 投稿 → 記録の全経路）
+- 全サービス Online、投稿は25日ぶりに復旧
+
+### 残課題
+
+- **出力が OpenAI 時代より明確に長い。** 140字以内は守れているが、従来は40〜60字程度だった。
+  モデルの癖の違い。短くしたければプロンプトに字数の下限や「簡潔に」を足す調整が要る
+- **反響分析では 11-15 を境に期間を分けること**（モデル変更。プロンプト v1.1 と同じ扱い）
+- **3度目の「気づけなかった」**。X API の402（19日）、OpenAI 切れ（10-04）に続き、今回は25日。
+  いずれも「失敗しても Railway 上は正常に見える」「エラーが原因を隠す」が原因。
+  今回エラー本文は残すようにしたが、**失敗の能動的な通知（Discord等）は未対応のまま**
