@@ -64,6 +64,18 @@ impl BodyRejection {
 }
 
 /// 投稿直前の出力ガード。ここで弾いた本文は絶対に投稿しない
+/// 結合後の投稿全体（本文＋ハッシュタグ）を検査する。
+///
+/// `validate_body` は本文だけを見るため、タグを足して140字を超えるケースを拾えなかった。
+/// 2026-11 に実測3件（本文130字＋タグ11字＝141字など）。OpenAI 期は本文が平均68字で
+/// 余裕があり表面化しなかったが、Claude 移行で平均115字に伸びて顕在化した。
+pub fn validate_post(post: &str) -> Result<(), BodyRejection> {
+    if post.chars().count() > MAX_BODY_CHARS {
+        return Err(BodyRejection::TooLong);
+    }
+    Ok(())
+}
+
 pub fn validate_body(body: &str) -> Result<(), BodyRejection> {
     let body = body.trim();
     if body.starts_with(SKIP_SENTINEL) {
@@ -222,5 +234,34 @@ mod tests {
     fn rejection_code_is_stable_for_db() {
         assert_eq!(BodyRejection::ModelSkip.code(), "model_skip");
         assert_eq!(BodyRejection::AssistantReply("了解です").code(), "assistant_reply:了解です");
+    }
+
+    #[test]
+    fn validate_post_accepts_exactly_140_chars() {
+        assert_eq!(validate_post(&"あ".repeat(140)), Ok(()));
+    }
+
+    #[test]
+    fn validate_post_rejects_141_chars() {
+        assert_eq!(validate_post(&"あ".repeat(141)), Err(BodyRejection::TooLong));
+    }
+
+    #[test]
+    fn validate_post_catches_what_validate_body_misses() {
+        // 2026-11-25 の実例: 本文129字 + タグで147字になった
+        let body = "あ".repeat(129);
+        let tags = vec!["個人開発".to_string(), "ゲーム制作".to_string()];
+        assert_eq!(validate_body(&body), Ok(()), "本文単体は通るはず");
+
+        let post = prepare_post(body, tags);
+        assert!(post.chars().count() > 140, "結合後は140字を超える");
+        assert_eq!(validate_post(&post), Err(BodyRejection::TooLong));
+    }
+
+    #[test]
+    fn validate_post_accepts_typical_output() {
+        // 想定する通常ケース（本文60字前後＋タグ）は通ること
+        let post = prepare_post("あ".repeat(60), vec!["Rust".into(), "個人開発".into()]);
+        assert_eq!(validate_post(&post), Ok(()));
     }
 }

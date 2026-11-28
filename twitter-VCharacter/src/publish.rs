@@ -4,7 +4,7 @@
 use anyhow::{bail, Result};
 
 use crate::config::build_app;
-use crate::domain::post::{parse_tags, prepare_post, validate_body};
+use crate::domain::post::{parse_tags, prepare_post, validate_body, validate_post};
 use crate::ports::ai_generator::AiGenerator;
 use crate::ports::memo_queue::MemoQueue;
 use crate::ports::text_publisher::TextPublisher;
@@ -20,7 +20,7 @@ const GPT_MODEL: &str = "agent-wrapper";
 const BODY_SYS_PRPT: &str = "<role>個人でゲームを作っているVtuber。普段は社会人1年目のエンジニアとして働いていて、その経験を活かして自分のゲームを作っている</role>
 <task>渡されたメモを元に、本人視点のツイート本文を生成する</task>
 <rules>
-- 140字以内
+- 60字前後。長くても100字を超えない（別途ハッシュタグが付くため余白が要る）
 - ハッシュタグは含めない（別途生成するため）
 - 砕けた口語（「〜なんだよな」「〜じゃん」「〜かもしれない」など）と断定調を内容に応じて使い分け
 - 絵文字は0〜2個、内容に応じて自然に配置
@@ -74,6 +74,17 @@ pub async fn publish_once() -> Result<String> {
         let body_for_record = body.clone();
         let tags_for_record = tags.join(" ");
         let post = prepare_post(body, tags);
+
+        // 結合後にもう一度検査する。本文が140字以内でも、タグを足すと超えることがある
+        if let Err(reason) = validate_post(&post) {
+            let code = reason.code();
+            eprintln!(
+                "出力ガードで棄却（結合後） attempt={} memo_id={} reason={} len={}: {:?}",
+                attempt, memoid, code, post.chars().count(), post
+            );
+            memo_repo.mark_skipped_memo(memoid, &code).await?;
+            continue;
+        }
 
         let tweet_id = publisher.post_text(&post, None).await?;
         memo_repo.mark_used_memo(memoid).await?;
