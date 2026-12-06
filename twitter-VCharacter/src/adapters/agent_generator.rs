@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use crate::adapters::wake_retry::send_with_wake_retry;
 use crate::ports::ai_generator::AiGenerator;
 
 /// agent-wrapper の `/generate` 経由でテキストを生成する。
@@ -28,14 +29,19 @@ impl AgentGeneratorClient {
 impl AiGenerator for AgentGeneratorClient {
     async fn generate(&self, memo: &str, _model: &str, system: &str) -> Result<String> {
         let client = reqwest::Client::new();
+        let url = format!("{}/generate", self.base_url);
+        let payload = serde_json::json!({ "prompt": memo, "system": system });
 
-        let response = client
-            .post(format!("{}/generate", self.base_url))
-            .header("x-api-key", &self.api_key)
-            .json(&serde_json::json!({ "prompt": memo, "system": system }))
-            .send()
-            .await
-            .context("agent-wrapper への接続に失敗しました")?;
+        // agent-wrapper はスリープしうるので、接続エラーだけ再送して起床を待つ
+        let response = send_with_wake_retry(&url, || {
+            client
+                .post(&url)
+                .header("x-api-key", &self.api_key)
+                .json(&payload)
+                .send()
+        })
+        .await
+        .context("agent-wrapper への接続に失敗しました")?;
 
         // エラー本文をそのまま残す。旧 OpenAI 実装は一律「レスポンスが不正です」としており、
         // クレジット切れ(credit_balance_exhausted)の特定に時間がかかった

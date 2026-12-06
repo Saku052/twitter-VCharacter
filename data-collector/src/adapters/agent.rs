@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use anyhow::Result;
+use crate::adapters::wake_retry::send_with_wake_retry;
 use crate::ports::agent_port::AgentPort;
 
 pub struct AgentClient {
@@ -20,15 +21,24 @@ impl AgentPort for AgentClient {
             .timeout(std::time::Duration::from_secs(1200))
             .build()?;
 
-        let response = client
-            .post(format!("{}/investigate", self.base_url))
-            .header("X-API-Key", &self.api_key)
-            .send()
-            .await?
-            .error_for_status()?;
+        let url = format!("{}/investigate", self.base_url);
 
-        let body: InvestigateResponse = response.json().await?;
-        Ok(body.memos)
+        // agent-wrapper はスリープしうるので、接続エラーだけ再送して起床を待つ
+        let response = send_with_wake_retry(&url, || {
+            client.post(&url).header("X-API-Key", &self.api_key).send()
+        })
+        .await?;
+
+        // error_for_status() は本文を捨てるため、自前で中身を残す。
+        // /investigate は失敗時に "investigation failed: ..." を detail に入れてくる
+        let status = response.status();
+        let body = response.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("agent-wrapper がエラーを返しました ({}): {}", status, body);
+        }
+
+        let parsed: InvestigateResponse = serde_json::from_str(&body)?;
+        Ok(parsed.memos)
     }
 }
 

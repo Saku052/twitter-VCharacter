@@ -4,3 +4,4 @@ pub mod openai;
 pub mod postgres;
 pub mod qiita;
 pub mod agent;
+pub mod wake_retry;
